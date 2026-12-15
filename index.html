@@ -123,9 +123,9 @@ try {
     const partConfig={
       Door_FL:{axis:'y',angle:-0.72,label:'左前门'},
       Door_FR:{axis:'y',angle: 0.72,label:'右前门'},
-      // 后门铰链在车门另一端，旋转方向需与同侧前门反向，才能向车外打开。
-      Door_RL:{axis:'y',angle: 0.72,label:'左后门'},
-      Door_RR:{axis:'y',angle:-0.72,label:'右后门'},
+      // 同侧前后门采用相同旋转方向：左侧同左前门，右侧同右前门。
+      Door_RL:{axis:'y',angle:-0.72,label:'左后门'},
+      Door_RR:{axis:'y',angle: 0.72,label:'右后门'},
       Hood:{axis:'x',angle:-0.48,label:'前机盖'},
       Trunk:{axis:'x',angle: 0.58,label:'后备箱'}
     };
