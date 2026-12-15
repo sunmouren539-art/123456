@@ -282,23 +282,6 @@ try {
     document.querySelectorAll('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===v));
   }
   document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
-  document.getElementById('light').addEventListener('click',()=>{
-    lightOn=!lightOn;
-    lightMeshes.forEach(m=>{
-      const mats=Array.isArray(m.material)?m.material:[m.material];
-      mats.forEach(mat=>{if(mat && 'emissive' in mat){mat.emissive=new THREE.Color(lightOn?0x9bcaff:0x000000);mat.emissiveIntensity=lightOn?1.4:0;}});
-    });
-    document.getElementById('light').textContent='灯光：'+(lightOn?'开':'关');
-  });
-  document.getElementById('door').addEventListener('click',()=>{
-    if(!doorNode){window.__show3DError('模型已加载，但没有找到名为 Door_FL 的左前门节点。');return;}
-    doorOpen=!doorOpen;doorNode.rotation.y=doorOpen?-.62:0;
-    document.getElementById('door').textContent='左前门：'+(doorOpen?'开':'关');
-  });
-  document.getElementById('reset').addEventListener('click',()=>{
-    if(doorNode)doorNode.rotation.y=0;doorOpen=false;lightOn=false;
-    document.getElementById('door').textContent='左前门：关';document.getElementById('light').textContent='灯光：关';setView('front');
-  });
 
   function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);}
   animate();
