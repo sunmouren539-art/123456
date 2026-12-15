@@ -16,7 +16,7 @@ header{position:absolute;z-index:3;top:22px;left:24px;right:24px;display:flex;ju
 .status{font-size:12px;color:#b8c6d4;border:1px solid #405060;border-radius:20px;padding:7px 12px;background:#101a25dd;max-width:55%;text-align:right}
 .modeltag{position:absolute;z-index:3;top:82px;left:24px;color:#ffd99b;background:#392a18dd;border:1px solid #8b6739;border-radius:9px;padding:7px 10px;font-size:11px}
 .hint{position:absolute;z-index:3;left:50%;transform:translateX(-50%);bottom:105px;color:#aab8c6;font-size:12px;white-space:nowrap;pointer-events:none}
-.controls{position:absolute;z-index:4;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;padding:8px;background:#111c28ee;border:1px solid #435363;border-radius:16px;max-width:calc(100% - 16px);overflow-x:auto}
+.controls{position:absolute;z-index:4;bottom:18px;left:50%;transform:translateX(-50%);display:flex;gap:7px;align-items:center;padding:8px;background:#111c28ee;border:1px solid #435363;border-radius:16px;width:calc(100% - 16px);overflow-x:auto;overscroll-behavior-x:contain}
 .controls button{border:1px solid #526273;background:#202e3c;color:#eaf2f9;border-radius:11px;padding:9px 11px;font-size:12px;white-space:nowrap}
 .controls button.active{background:#d8e3ed;color:#14202b;border-color:#d8e3ed}
 #errorbox{display:none;position:absolute;z-index:5;left:16px;right:16px;top:135px;padding:12px;border:1px solid #a65b5b;border-radius:12px;background:#351b20ee;color:#ffe1e1;font-size:12px;line-height:1.5;white-space:pre-wrap;max-height:34%;overflow:auto}
@@ -25,14 +25,20 @@ header{position:absolute;z-index:3;top:22px;left:24px;right:24px;display:flex;ju
 </head>
 <body>
 <div class="app">
-  <header><div><div class="brand">我的车</div><div class="sub">3D 车辆模型接入修复版</div></div><div class="status" id="status">正在初始化 3D 引擎…</div></header>
-  <div class="modeltag">当前资源：汉 DM-i 2023（不是唐 DM-i）</div>
+  <header><div><div class="brand">我的车</div><div class="sub">3D 车辆交互控制版</div></div><div class="status" id="status">正在初始化 3D 引擎…</div></header>
+  <div class="modeltag">当前资源：汉 DM-i 2023 模型（非唐 DM-i）</div>
   <div id="stage"></div>
   <div class="hint">单指拖动旋转 · 双指缩放 · 下方切换视角</div>
   <div id="errorbox"></div>
   <nav class="controls">
     <button class="active" data-view="front">前侧</button><button data-view="side">侧面</button><button data-view="rear">后侧</button><button data-view="top">俯视</button>
-    <button id="light">灯光：关</button><button id="door">左前门：关</button><button id="reset">复位</button>
+    <button id="light">车灯：关</button>
+    <button data-part="Door_FL">左前门：关</button><button data-part="Door_FR">右前门：关</button>
+    <button data-part="Door_RL">左后门：关</button><button data-part="Door_RR">右后门：关</button>
+    <button data-part="Hood">前机盖：关</button><button data-part="Trunk">后备箱：关</button>
+    <button data-window="Door_FL">左前窗：关</button><button data-window="Door_FR">右前窗：关</button>
+    <button data-window="Door_RL">左后窗：关</button><button data-window="Door_RR">右后窗：关</button>
+    <button id="reset">全部复位</button>
   </nav>
 </div>
 <script>
@@ -80,8 +86,12 @@ try {
   controls.enableDamping=true;controls.dampingFactor=.07;controls.minDistance=1.5;controls.maxDistance=30;
   controls.maxPolarAngle=Math.PI*.49;
 
-  let car=null,doorNode=null,doorOpen=false,lightOn=false,lightMeshes=[];
-  let baseCamera=null,modelRadius=2;
+  let car=null,lightOn=false,modelRadius=2;
+  const movableNames=['Door_FL','Door_FR','Door_RL','Door_RR','Hood','Trunk'];
+  const movable={};
+  const windowParts={};
+  const lampMaterials=[];
+  const spotlights=[];
   const loader=new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
 
@@ -94,11 +104,12 @@ try {
     const center=bounds.getCenter(new THREE.Vector3());
     const maxDim=Math.max(size.x,size.y,size.z);
     if(!isFinite(maxDim)||maxDim<=0)throw new Error('模型尺寸异常，无法计算显示比例');
-    car.position.sub(center);
-    car.scale.setScalar(3.2/maxDim);
-    car.position.multiplyScalar(3.2/maxDim);
+    const scale=3.2/maxDim;
+    car.scale.setScalar(scale);
+    car.position.copy(center).multiplyScalar(-scale);
     scene.add(car);
     car.updateMatrixWorld(true);
+
     const fitted=new THREE.Box3().setFromObject(car);
     const fittedSize=fitted.getSize(new THREE.Vector3());
     modelRadius=Math.max(fittedSize.x,fittedSize.y,fittedSize.z);
@@ -107,14 +118,84 @@ try {
     camera.position.set(distance*.95,distance*.55,distance*1.15);
     camera.near=Math.max(.01,modelRadius/100);camera.far=modelRadius*100;camera.updateProjectionMatrix();
     controls.minDistance=modelRadius*1.05;controls.maxDistance=modelRadius*8;controls.update();
-    car.traverse(o=>{
-      if(o.isMesh){
-        o.castShadow=true;o.receiveShadow=true;
-        if(/灯|light|lamp/i.test(o.name))lightMeshes.push(o);
+
+    // GLB 中这些部件节点的原点位于铰链附近，可直接绕原点旋转。
+    const partConfig={
+      Door_FL:{axis:'y',angle:-0.72,label:'左前门'},
+      Door_FR:{axis:'y',angle: 0.72,label:'右前门'},
+      Door_RL:{axis:'y',angle: 0.72,label:'左后门'},
+      Door_RR:{axis:'y',angle:-0.72,label:'右后门'},
+      Hood:{axis:'x',angle:-0.48,label:'前机盖'},
+      Trunk:{axis:'x',angle: 0.58,label:'后备箱'}
+    };
+    for(const name of movableNames){
+      const node=car.getObjectByName(name);
+      if(!node){console.warn('缺少模型部件节点：',name);continue;}
+      const cfg=partConfig[name];
+      movable[name]={node,axis:cfg.axis,angle:cfg.angle,open:false,base:node.rotation[cfg.axis],label:cfg.label};
+    }
+
+    // 车窗网格是各车门内部独立的 Car_Glass03 材质面；
+    // 单独移动玻璃网格，不移动门框。
+    for(const doorName of ['Door_FL','Door_FR','Door_RL','Door_RR']){
+      const door=car.getObjectByName(doorName);
+      const glass=[];
+      if(door){
+        door.traverse(o=>{
+          if(!o.isMesh)return;
+          const mats=Array.isArray(o.material)?o.material:[o.material];
+          if(mats.some(m=>m && /Car_Glass03/i.test(m.name||''))){
+            glass.push({mesh:o,baseY:o.position.y});
+          }
+        });
       }
-      if(o.name==='Door_FL')doorNode=o;
+      windowParts[doorName]={glass,open:false,label:({Door_FL:'左前窗',Door_FR:'右前窗',Door_RL:'左后窗',Door_RR:'右后窗'})[doorName]};
+    }
+
+    // 灯具材质克隆后再设置自发光，避免误改车身共用材质。
+    const lampRoots=[];
+    car.traverse(o=>{
+      if(o.name && /Lamp_Int-(大灯|日行灯|示宽灯|尾灯|前雾灯|刹车灯)/.test(o.name))lampRoots.push(o);
     });
-    status.textContent='车模加载成功';
+    const lampMeshes=[];
+    for(const root of lampRoots){
+      root.traverse(o=>{
+        if(!o.isMesh)return;
+        const original=Array.isArray(o.material)?o.material:[o.material];
+        const clones=original.map(mat=>{
+          const c=mat.clone();
+          if(c.emissive){c.emissive.set(0x000000);c.emissiveIntensity=0;}
+          lampMaterials.push({material:c,baseColor:c.emissive?c.emissive.clone():new THREE.Color(0x000000),baseIntensity:c.emissiveIntensity||0});
+          return c;
+        });
+        o.material=Array.isArray(o.material)?clones:clones[0];
+        lampMeshes.push(o);
+      });
+    }
+
+    // 额外的前灯照明束；关闭时不参与渲染。
+    const frontLampRoots=lampRoots.filter(o=>/大灯|日行灯/.test(o.name||''));
+    const frontCenters=[];
+    for(const root of frontLampRoots){
+      const b=new THREE.Box3().setFromObject(root);
+      if(!b.isEmpty())frontCenters.push(b.getCenter(new THREE.Vector3()));
+    }
+    if(frontCenters.length){
+      const left=frontCenters.reduce((a,p)=>p.x>a.x?p:a,frontCenters[0]);
+      const right=frontCenters.reduce((a,p)=>p.x<a.x?p:a,frontCenters[0]);
+      for(const p of [left,right]){
+        const target=new THREE.Object3D();
+        target.position.set(p.x,p.y-.12,p.z+modelRadius*2.4);
+        scene.add(target);
+        const spot=new THREE.SpotLight(0xdcecff,0,modelRadius*8,0.32,0.55,1.2);
+        spot.position.copy(p);
+        spot.target=target;
+        scene.add(spot);
+        spotlights.push(spot);
+      }
+    }
+
+    status.textContent='车模加载成功 · 可操作车门、机盖、后备箱和侧窗';
     document.getElementById('errorbox').style.display='none';
   },p=>{
     if(p.total > 0) {
@@ -126,6 +207,72 @@ try {
   },e=>{
     console.error(e);
     window.__show3DError('GLB 加载失败：'+(e&&e.message||'网络或模型解析错误')+'；请求地址：'+new URL('./han_dmi_2023.glb',location.href).href);
+  });
+
+  function togglePart(name,button){
+    const p=movable[name];
+    if(!p){window.__show3DError('模型中未找到部件：'+name);return;}
+    p.open=!p.open;
+    p.node.rotation[p.axis]=p.base+(p.open?p.angle:0);
+    button.textContent=p.label+'：'+(p.open?'开':'关');
+    button.classList.toggle('active',p.open);
+  }
+  document.querySelectorAll('[data-part]').forEach(button=>{
+    button.addEventListener('click',()=>togglePart(button.dataset.part,button));
+  });
+
+  function toggleWindow(name,button){
+    const w=windowParts[name];
+    if(!w || !w.glass.length){
+      window.__show3DError('没有找到'+(w?w.label:'该车门')+'的独立玻璃网格，当前模型无法单独升降这扇车窗。');
+      return;
+    }
+    w.open=!w.open;
+    // 车窗下降量按模型比例设置；只移动玻璃，不移动车门外框。
+    const drop=0.34;
+    for(const item of w.glass)item.mesh.position.y=item.baseY+(w.open?-drop:0);
+    button.textContent=w.label+'：'+(w.open?'开':'关');
+    button.classList.toggle('active',w.open);
+  }
+  document.querySelectorAll('[data-window]').forEach(button=>{
+    button.addEventListener('click',()=>toggleWindow(button.dataset.window,button));
+  });
+
+  function setLights(on){
+    lightOn=on;
+    for(const item of lampMaterials){
+      const m=item.material;
+      if(m.emissive){
+        m.emissive.set(on?0xffffff:0x000000);
+        m.emissiveIntensity=on?2.0:0;
+        m.needsUpdate=true;
+      }
+    }
+    spotlights.forEach(s=>s.intensity=on?8:0);
+    const b=document.getElementById('light');
+    b.textContent='车灯：'+(on?'开':'关');
+    b.classList.toggle('active',on);
+  }
+  document.getElementById('light').addEventListener('click',()=>setLights(!lightOn));
+
+  document.getElementById('reset').addEventListener('click',()=>{
+    for(const [name,p] of Object.entries(movable)){
+      p.open=false;p.node.rotation[p.axis]=p.base;
+    }
+    document.querySelectorAll('[data-part]').forEach(b=>{
+      const p=movable[b.dataset.part];
+      if(p){b.textContent=p.label+'：关';b.classList.remove('active');}
+    });
+    for(const [name,w] of Object.entries(windowParts)){
+      w.open=false;
+      for(const item of w.glass)item.mesh.position.y=item.baseY;
+    }
+    document.querySelectorAll('[data-window]').forEach(b=>{
+      const w=windowParts[b.dataset.window];
+      if(w){b.textContent=w.label+'：关';b.classList.remove('active');}
+    });
+    setLights(false);
+    setView('front');
   });
 
   function setView(v){
